@@ -1,4 +1,4 @@
-import { Typewriter, COLUMNS } from './engine.js?v=archive';
+import { Typewriter, COLUMNS, TAB_SIZE, wrapOffsets, wrappedPosition } from './engine.js?v=word-wrap';
 import { MechanicalSound } from './sound.js?v=mechanics-2';
 import { MACHINES, draftMachine } from './profiles.js?v=archive';
 import { loadArchive, saveArchive, saveBackup } from './archive.js';
@@ -40,7 +40,6 @@ if (requestedSheet) {
 const sound = new MechanicalSound();
 let profileId = 'olympia';
 let rig;
-let autoTimer;
 let virtualShift = false;
 const ribbonProfiles = {o:MACHINES.olympia,l:MACHINES.lettera,s:MACHINES.selectric};
 try {
@@ -128,26 +127,12 @@ function applyCarriage() {
   rig?.frame({x:driver.headX,feed:-offset});
 }
 function displayPosition(row, column) {
-  const offsets = rowWraps[row];
-  const wrap = offsets.findLastIndex(start => start <= column);
-  const x = column - offsets[wrap];
-  return [x % displayColumns, rowStarts[row] + wrap + Math.floor(x / displayColumns)];
-}
-function wrapOffsets(line) {
-  const characters = Array.from(line);
-  const offsets = [0];
-  let start = 0;
-  while (characters.length - start > displayColumns) {
-    const limit = start + displayColumns;
-    const space = characters.lastIndexOf(' ', limit - 1);
-    start = space > start ? space + 1 : limit;
-    offsets.push(start);
-  }
-  return offsets;
+  const [x, wrap] = wrappedPosition(rowWraps[row], column, displayColumns);
+  return [x, rowStarts[row] + wrap];
 }
 function layoutRows() {
   let next = 0;
-  rowWraps = machine.current.lines.map(wrapOffsets);
+  rowWraps = machine.current.lines.map(line => wrapOffsets(line, displayColumns));
   rowStarts = rowWraps.map(offsets => {
     const start = next;
     next += offsets.length;
@@ -155,7 +140,7 @@ function layoutRows() {
   });
 }
 function layoutActiveLine() {
-  const offsets = wrapOffsets(machine.current.lines[machine.row]);
+  const offsets = wrapOffsets(machine.current.lines[machine.row], displayColumns);
   const previous = rowWraps[machine.row];
   if (offsets.length === previous.length && offsets.every((offset, i) => offset === previous[i])) return;
   rowWraps[machine.row] = offsets;
@@ -167,16 +152,15 @@ function headPosition(column) {
   return paperLeft + inset + (column + .5) * cw;
 }
 function updateWritingPoint() {
-  const position = machine.full ? machine.column - 1 : machine.column;
-  const [column, row] = displayPosition(machine.row, position);
-  writingPoint.style.left = `${(column + (machine.full ? 1 : 0)) * cw + 1}px`;
+  const [column, row] = displayPosition(machine.row, machine.column);
+  writingPoint.style.left = `${column * cw + 1}px`;
   writingPoint.style.top = `${row * lh + lh * .73}px`;
   const feed = row * lh;
   paperStock.style.height = `${paperHeight + Math.max(feed, driver.feed)}px`;
   const blank = machine.row === 0 && machine.column === 0;
   paper.dataset.blank = blank;
   const parked = blank && rig && MACHINES[profileId].kind === 'manual';
-  return {feed, headX: parked ? innerWidth / 2 : headPosition(column + (machine.full ? 1 : 0))};
+  return {feed, headX: parked ? innerWidth / 2 : headPosition(column)};
 }
 function positionImpression(node, row, column) {
   const [x, y] = displayPosition(row, column);
@@ -209,7 +193,7 @@ function measure() {
   rig?.resize(innerWidth,innerHeight,bounds.width,bounds.top+writingInset+lh*.73);
   const width = paper.clientWidth - 2 * inset;
   const textWidth = narrow && rig ? Math.min(width, innerWidth/2 - 15) : width;
-  displayColumns = Math.max(1, Math.min(COLUMNS, Math.floor(textWidth / cw)));
+  displayColumns = Math.max(1, Math.floor(textWidth / cw));
   if (narrow && rig) inset = (paper.clientWidth - displayColumns*cw)/2;
   paper.style.setProperty('--writing-left', `${inset}px`);
   layoutRows();
@@ -260,7 +244,6 @@ function refreshSheets() {
   $('#sheets').replaceChildren(sheets);
 }
 function renderDocument() {
-  clearTimeout(autoTimer);
   impressions.replaceChildren();
   layoutRows();
   machine.current.lines.forEach((line, row) => Array.from(line).forEach((char, column) => impression(char, row, column)));
@@ -270,14 +253,7 @@ function renderDocument() {
   Object.assign(driver, {review: 0, ...updateWritingPoint()});
   applyCarriage();
   readable.textContent = machine.text;
-  refreshMarginHint();
   refreshSheets();
-}
-function refreshMarginHint() {
-  const show = machine.full && !MACHINES[profileId].autoReturn;
-  const hint = $('#margin-hint');
-  gsap.set(hint,{opacity:show?1:0,overwrite:true});
-  hint.textContent = show ? 'Enter to return' : '';
 }
 function strikeMotion(char, row, column, node) {
   if (reduceMotion.matches) return;
@@ -298,10 +274,6 @@ function strikeMotion(char, row, column, node) {
     .to(typebar, {yPercent: 0, rotateX: 14, duration: .096, ease: 'power3.out'}, '+=.012');
   node.classList.add('fresh-impression');
 }
-function showMargin() {
-  $('#margin-hint').textContent = 'Enter to return';
-  gsap.to('#margin-hint', {opacity: 1, duration: reduceMotion.matches ? 0 : .2, overwrite: true});
-}
 function eraseCharacter() {
   if (tearing) return;
   if (returning) {
@@ -310,16 +282,10 @@ function eraseCharacter() {
   }
   const erased = machine.eraseLast();
   if (!erased) return;
-  clearTimeout(autoTimer);
   rig?.press('Backspace');
   rig?.step();
   if (erased.char !== ' ' && erased.char !== '\n') impressions.lastElementChild.remove();
   sound.space();
-  if (machine.full) showMargin();
-  else {
-    gsap.set('#margin-hint', {opacity: 0, overwrite: true});
-    $('#margin-hint').textContent = '';
-  }
   if (erased.char === '\n') layoutRows();
   else layoutActiveLine();
   movePaper(.12);
@@ -339,41 +305,41 @@ function writeCharacter(char) {
     gsap.to(driver,{headX:headPosition(0),duration:.18,ease:'power2.inOut',overwrite:true,onUpdate:applyCarriage,onComplete:finishReturn});
     return;
   }
-  if (machine.full && profile.autoReturn) {
-    returnCarriage(true);
-    if (returning) {pending.push(char);return;}
-  }
+  const [previousColumn, previousRow] = displayPosition(machine.row, machine.column);
   const result = machine.type(char,profileId[0]);
-  if (!result.accepted) {
-    if (result.locked) {rig?.press(char);sound.locked();showMargin();}
-    return;
-  }
+  if (!result.accepted) return;
   layoutActiveLine();
+  const [column, row] = displayPosition(machine.row, machine.column);
+  const wrapped = row > previousRow;
   if (char === ' ') {rig?.press(' ');rig?.step();sound.space();}
   else {
-    sound.strike(result.column);
+    sound.strike(column);
     const node = impression(char, result.row, result.column);
-    strikeMotion(char, result.row, result.column, node);
+    if (wrapped) rig?.strike(char);
+    else strikeMotion(char, result.row, result.column, node);
   }
-  movePaper(profile.step, undefined, char === ' ' ? 0 : profile.strike);
-  if (result.bell && !profile.autoReturn) {rig?.ding();sound.bell();}
-  if (machine.full) {
-    if (profile.autoReturn) autoTimer = setTimeout(()=>returnCarriage(true),(profile.strike+profile.step)*1000);
-    else showMargin();
+  if (wrapped) {
+    const duration = profile.returnBase + (previousColumn / displayColumns) * profile.returnTravel;
+    rig?.return(duration,true);
+    sound.carriage(duration,previousColumn);
+    returning = true;
+    movePaper(duration,finishReturn);
+  } else {
+    movePaper(profile.step, undefined, char === ' ' ? 0 : profile.strike);
+    if (column === displayColumns - 8 && !profile.autoReturn) {rig?.ding();sound.bell();}
   }
   persist(); updateReadable();
 }
 function returnCarriage(automatic = false) {
   if (tearing) return;
   if (returning) { pending.push('\n'); return; }
-  clearTimeout(autoTimer);
-  const distance = machine.returnCarriage();
+  const [distance] = displayPosition(machine.row, machine.column);
+  machine.returnCarriage();
   const profile = MACHINES[profileId];
-  const duration = profile.returnBase + (distance / COLUMNS) * profile.returnTravel;
+  const duration = profile.returnBase + (distance / displayColumns) * profile.returnTravel;
   rig?.return(duration,automatic);
   sound.carriage(duration, distance);
   returning = true;
-  gsap.to('#margin-hint', {opacity: 0, duration: .12});
   layoutRows();
   movePaper(duration, finishReturn);
   persist(); updateReadable();
@@ -399,7 +365,10 @@ function finishReturn() {
 function appendText(text) {
   for (const char of Array.from(text)) {
     if (char === '\n' || char === '\r') returnCarriage();
-    else if (char === '\t') { for (const result of machine.tab()) if (result.bell) sound.bell(); layoutActiveLine(); movePaper(.058); persist(); }
+    else if (char === '\t') {
+      const [column] = displayPosition(machine.row, machine.column);
+      for (let count = TAB_SIZE - column % TAB_SIZE; count > 0; count--) writeCharacter(' ');
+    }
     else writeCharacter(char);
   }
 }
@@ -580,7 +549,10 @@ async function saveImage() {
     await document.fonts.load('30px Typewriter');
     await ribbonTexture.decode().catch(() => {});
     const scale = 1.34, pitch = 17.7, line = 45.6, margin = 116;
-    const height = Math.max(2036, Math.ceil(margin * 2 + machine.current.lines.length * line));
+    const wraps = machine.current.lines.map(text => wrapOffsets(text, COLUMNS));
+    let rows = 0;
+    const starts = wraps.map(offsets => { const start = rows; rows += offsets.length; return start; });
+    const height = Math.max(2036, Math.ceil(margin * 2 + rows * line));
     if (height > 30000) {toast('This sheet is very long. Use Print / save PDF.');return;}
     const canvas=document.createElement('canvas');canvas.width=1440;canvas.height=height;
     const ctx=canvas.getContext('2d'); ctx.fillStyle='#f5efdf';ctx.fillRect(0,0,canvas.width,canvas.height);
@@ -594,9 +566,10 @@ async function saveImage() {
       if (char === ' ') return;
       const stamp = ribbonProfiles[machine.ribbonAt(row,col)] || MACHINES.olympia;
       const ink = inkVariation(row * COLUMNS + col, char,stamp);
+      const [x, y] = wrappedPosition(wraps[row], col, COLUMNS);
       ctx.save();
       ctx.globalAlpha = ink.opacity;
-      ctx.translate(margin + col * pitch, margin + row * line + ink.y * scale);
+      ctx.translate(margin + x * pitch, margin + (starts[row] + y) * line + ink.y * scale);
       ctx.rotate(ink.angle * Math.PI / 180);
       ribbon?.setTransform(new DOMMatrix().translate(ink.grainOffset, ink.grainOffset * 2).scale(scale / 2));
       ctx.fillStyle = stamp === MACHINES.olympia && ribbon ? ribbon : ink.color;
@@ -688,7 +661,6 @@ function applyProfile() {
   models.querySelector(`[value="${profileId}"]`).checked = true;
   root.dataset.model = profileId;
   rig?.select(profileId);
-  refreshMarginHint();
   if (!returning) {
     gsap.killTweensOf(driver);
     Object.assign(driver,updateWritingPoint());
@@ -698,7 +670,6 @@ function applyProfile() {
 models.addEventListener('change',event=>{
   if (!Object.hasOwn(MACHINES,event.target.value)) return;
   if (returning) {applyProfile();return;}
-  clearTimeout(autoTimer);
   profileId=event.target.value;
   virtualShift=false;
   sound.select(profileId);

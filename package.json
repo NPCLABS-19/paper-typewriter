@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "python3 -m http.server 4400 --bind 127.0.0.1",
-    "test": "node tests/typewriter.test.mjs",
+    "test": "node tests/typewriter.test.mjs && node tests/wrapping.test.mjs",
     "test:dfw": "node tests/dfw.test.mjs",
     "test:gallery": "node tests/gallery.test.mjs",
     "build": "esbuild rig/index.js --bundle --format=esm --target=es2022 --minify --outfile=assets/machine.mjs",

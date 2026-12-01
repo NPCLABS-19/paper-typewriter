@@ -1,6 +1,6 @@
 # Validation
 
-The browser and model checks cover Backspace and Delete, mobile deletion, buffered carriage returns, 68-column margin lock and bell, blocked autocorrect and paste, ten-page storage, downloads, the Fresh sheet confirmation and tear, and sound controls. On phones the tests check that the sheet stays centered, long lines wrap inside the margins, and typing after a swipe returns to the active line.
+The browser and model checks cover Backspace and Delete, mobile deletion, buffered carriage returns, automatic word wrapping on all three machines, the margin bell, blocked autocorrect and paste, retained drafts, downloads, the Fresh sheet confirmation and tear, and sound controls. Wrapping checks cover paragraphs beyond 68 characters, responsive reflow, exact-margin paragraph breaks, Backspace across a wrap, full text and ribbon restoration, wrapped PNG export, original text export, legacy drafts, and the WebGL fallback. On phones the tests check that the sheet stays centered, long lines wrap inside the margins, and typing after a swipe returns to the active line.
 
 Desktop and phone axe checks found no accessibility violations. Keyboard navigation begins with the skip link; focused utility controls remain visible. Reduced motion disables continuous movement. The screen does not move while idle by design.
 
